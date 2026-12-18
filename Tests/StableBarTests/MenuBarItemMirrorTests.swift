@@ -23,6 +23,17 @@ private func topRow(_ image: NSImage) -> [[UInt8]] {
     return (0..<source.width).map { Array(bytes[$0 * 4..<$0 * 4 + 4]) }
 }
 
+/// A copy of an item drawn in one gray level, beside an empty column.
+private func itemCopy(_ gray: UInt8) throws -> MenuBarItemImage {
+    try #require(MenuBarItemImage(copying: image(width: 2, height: 2) { x, _ in x == 0 ? [gray, gray, gray, 255] : [0, 0, 0, 0] }, scale: 1))
+}
+
+/// Has `refresh` copy its live items once more, the copy finding `copy` `seconds` into the test.
+private func copy(_ copy: MenuBarMirrorRefresh.Copy, at seconds: TimeInterval, on refresh: inout MenuBarMirrorRefresh) {
+    #expect(refresh.handle(.due(displayAwake: true)) == [.copy])
+    #expect(refresh.handle(.copied(copy, at: Date(timeIntervalSinceReferenceDate: seconds))) == [.publish])
+}
+
 @Test func menuBarItemCopyOfAWhiteItemTakesTheBarsColorAndKeepsItsDimParts() throws {
     // Two empty columns, a white one, a gray one, then two empty ones.
     let copy = try #require(MenuBarItemImage(copying: image(width: 6, height: 4) { x, _ in
@@ -83,6 +94,40 @@ private func topRow(_ image: NSImage) -> [[UInt8]] {
     #expect(collapsedMenuBarItems(frames, in: []).isEmpty)
     // A display above this one, or beside it at the same height, folds none of this one's items.
     #expect(collapsedMenuBarItems(frames, in: [folded.offsetBy(dx: 0, dy: -1440), folded.offsetBy(dx: 1512, dy: 0)]).isEmpty)
+}
+
+@Test func liveMenuBarItemsKeepTheirCopyThroughCopiesThatMissThem() throws {
+    let first = try itemCopy(200), second = try itemCopy(100)
+    let live: Set = ["istat", "snitch"]
+    var refresh = MenuBarMirrorRefresh()
+    _ = refresh.handle(.itemsChanged(live: true))
+    copy(.init(live: live, images: ["istat": first, "snitch": first]), at: 0, on: &refresh)
+    // A failed capture copies nothing, and a timed-out Accessibility read leaves one item out of a capture.
+    copy(.init(live: live), at: 2, on: &refresh)
+    copy(.init(live: live, images: ["istat": second]), at: 4, on: &refresh)
+    #expect(refresh.images == ["istat": second, "snitch": first])
+    // A copy that can't be updated for longer stops showing.
+    copy(.init(live: live), at: MenuBarMirrorRefresh.keptFor, on: &refresh)
+    #expect(refresh.images == ["istat": second])
+}
+
+@Test func menuBarItemsThatAreNotLiveOrNotDrawnLoseTheirCopyAtOnce() throws {
+    let image = try itemCopy(200)
+    let all = MenuBarMirrorRefresh.Copy(live: ["istat", "snitch", "aldente"], images: ["istat": image, "snitch": image, "aldente": image])
+    var refresh = MenuBarMirrorRefresh()
+    _ = refresh.handle(.itemsChanged(live: true))
+    copy(all, at: 0, on: &refresh)
+    // AlDente quit, and macOS folded Little Snitch behind the overflow button.
+    copy(.init(live: ["istat", "snitch"], undrawn: ["snitch"]), at: 2, on: &refresh)
+    #expect(refresh.images == ["istat": image])
+    // A copy without Screen Recording finds no live items.
+    copy(all, at: 4, on: &refresh)
+    copy(.init(), at: 6, on: &refresh)
+    #expect(refresh.images.isEmpty)
+    // Turning the items off drops their copies with them.
+    copy(all, at: 8, on: &refresh)
+    #expect(refresh.handle(.itemsChanged(live: false)) == [.stopTimer, .clearImages])
+    #expect(refresh.images.isEmpty)
 }
 
 @Test func liveMenuBarItemsDecodeAndNeedScreenRecording() throws {

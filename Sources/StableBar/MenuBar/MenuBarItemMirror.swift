@@ -24,7 +24,7 @@ final class MenuBarItemMirror {
         self.readAttribute = readAttribute
     }
 
-    private func perform(_ effects: [MenuBarMirrorRefresh.Effect], copied: [String: MenuBarItemImage] = [:]) {
+    private func perform(_ effects: [MenuBarMirrorRefresh.Effect]) {
         for effect in effects {
             switch effect {
             case .startTimer:
@@ -43,11 +43,11 @@ final class MenuBarItemMirror {
                 images = [:]
             case .copy:
                 Task {
-                    let images = await copies()
-                    perform(refresh.handle(.copied), copied: images)
+                    let copy = await copies()
+                    perform(refresh.handle(.copied(copy, at: Date())))
                 }
             case .publish:
-                if copied != images { images = copied }
+                if refresh.images != images { images = refresh.images }
             }
         }
     }
@@ -56,11 +56,13 @@ final class MenuBarItemMirror {
         perform(refresh.handle(.due(displayAwake: CGDisplayIsAsleep(CGMainDisplayID()) == 0)))
     }
 
-    private func copies() async -> [String: MenuBarItemImage] {
+    private func copies() async -> MenuBarMirrorRefresh.Copy {
         let targets = items().filter { item in references.contains { $0.matches(item) } }.map { Target(key: $0.key, element: $0.entry.element) }
-        guard !targets.isEmpty, CGPreflightScreenCaptureAccess(),
-              let agent = NSRunningApplication.runningApplications(withBundleIdentifier: menuBarAgentID).first?.processIdentifier
-        else { return [:] }
+        // Without Screen Recording no copy stays, since none can be updated.
+        guard !targets.isEmpty, CGPreflightScreenCaptureAccess() else { return MenuBarMirrorRefresh.Copy() }
+        var copy = MenuBarMirrorRefresh.Copy(live: Set(targets.map(\.key)))
+        guard let agent = NSRunningApplication.runningApplications(withBundleIdentifier: menuBarAgentID).first?.processIdentifier
+        else { return copy }
         let readAttribute = readAttribute
         guard let (frames, folded) = try? await BlockingWork.run({
             var frames: [String: CGRect] = [:]
@@ -70,17 +72,17 @@ final class MenuBarItemMirror {
                 if !frame.isEmpty { frames[target.key] = frame }
             }
             return (frames, foldedMenuBarAreas(agent: agent, readAttribute))
-        }) else { return [:] }
+        }) else { return copy }
         // macOS doesn't draw the items it folds behind the overflow button; they keep their icons.
-        let collapsed = collapsedMenuBarItems(frames, in: folded)
-        let drawn = frames.filter { !collapsed.contains($0.key) }
-        guard let frame = drawn.values.first else { return [:] }
+        copy.undrawn = collapsedMenuBarItems(frames, in: folded)
+        let drawn = frames.filter { !copy.undrawn.contains($0.key) }
+        guard let frame = drawn.values.first else { return copy }
         let point = CGPoint(x: frame.midX, y: frame.midY)
         let windowIDs = listing.windows.map(\.id)
         let current = (try? await BlockingWork.run { currentWindowFrames(windowIDs) }) ?? [:]
         // Live items changed meanwhile get no more captures. A listing, once asked for, still runs: asking started
         // its wait for the next one.
-        guard refresh.copiesCurrentItems else { return [:] }
+        guard refresh.copiesCurrentItems else { return copy }
         var effects = listing.handle(.refresh(point: point, current: current, at: Date()))
         while !effects.isEmpty {
             switch effects.removeFirst() {
@@ -92,11 +94,15 @@ final class MenuBarItemMirror {
                         effects += listing.handle(.captureFailed)
                         break
                     }
-                    if !images.isEmpty { return images }
+                    if !images.isEmpty {
+                        copy.images = images
+                        copy.undrawn.formUnion(drawn.keys.filter { images[$0] == nil })
+                        return copy
+                    }
                 }
             }
         }
-        return [:]
+        return copy
     }
 
     private func listWindows() async -> [MenuBarWindowListing.Window] {

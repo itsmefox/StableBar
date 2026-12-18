@@ -1,5 +1,9 @@
+import Foundation
 @testable import StableBar
 import Testing
+
+/// A copy that found no live items.
+private let copiedNothing = MenuBarMirrorRefresh.Event.copied(.init(), at: Date(timeIntervalSinceReferenceDate: 0))
 
 @Test func liveItemsAreCopiedOneRefreshAtATimeAndPublished() {
     var refresh = MenuBarMirrorRefresh()
@@ -7,7 +11,7 @@ import Testing
     #expect(refresh.handle(.due(displayAwake: true)) == [.copy])
     #expect(refresh.copiesCurrentItems)
     #expect(refresh.handle(.due(displayAwake: true)) == [])
-    #expect(refresh.handle(.copied) == [.publish])
+    #expect(refresh.handle(copiedNothing) == [.publish])
     #expect(!refresh.copiesCurrentItems)
     #expect(refresh.handle(.due(displayAwake: true)) == [.copy])
 }
@@ -27,7 +31,7 @@ import Testing
     _ = refresh.handle(.due(displayAwake: true))
     #expect(refresh.handle(.itemsChanged(live: false)) == [.stopTimer, .clearImages])
     #expect(!refresh.copiesCurrentItems)
-    #expect(refresh.handle(.copied) == [])
+    #expect(refresh.handle(copiedNothing) == [])
     #expect(refresh.handle(.due(displayAwake: true)) == [])
 }
 
@@ -40,9 +44,9 @@ import Testing
     // The old copy still runs, so the new items don't start a second one beside it.
     #expect(refresh.handle(.due(displayAwake: true)) == [])
     #expect(!refresh.copiesCurrentItems)
-    #expect(refresh.handle(.copied) == [])
+    #expect(refresh.handle(copiedNothing) == [])
     #expect(refresh.handle(.due(displayAwake: true)) == [.copy])
-    #expect(refresh.handle(.copied) == [.publish])
+    #expect(refresh.handle(copiedNothing) == [.publish])
 }
 
 @Test func otherLiveItemsDropTheCopyOfTheFormerOnes() {
@@ -50,6 +54,6 @@ import Testing
     _ = refresh.handle(.itemsChanged(live: true))
     _ = refresh.handle(.due(displayAwake: true))
     #expect(refresh.handle(.itemsChanged(live: true)) == [.startTimer])
-    #expect(refresh.handle(.copied) == [])
+    #expect(refresh.handle(copiedNothing) == [])
     #expect(refresh.handle(.due(displayAwake: true)) == [.copy])
 }
